@@ -1,0 +1,9 @@
+# 直接依赖：代码里实际 import 的包
+dashscope
+python-dotenv
+requests
+langchain-core
+langchain-community
+langchain-text-splitters
+faiss-cpu
+streamlit

@@ -1,0 +1,23 @@
+# 密钥
+.env
+
+# 虚拟环境
+.venv/
+venv/
+
+# Python
+__pycache__/
+*.py[cod]
+
+# 本机
+.DS_Store
+
+# FAISS 索引（python embedding.py 重建）
+
+*.faiss
+*.pkl
+
+techer/
+raw_data/
+raw_data_simple/
+output/
