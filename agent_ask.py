@@ -8,11 +8,16 @@ from dashscope import Generation
 from dotenv import load_dotenv
 
 from park_live import get_park_live
-from tools import TOOLS, search
+from tools import DEFAULT_PARK, TOOLS, mentions_park, resolve_park, search
 
 load_dotenv(Path(__file__).resolve().parent / ".env")
 
 MODEL = "qwen-plus"
+# 带进上下文的历史消息条数（user + assistant 各算一条）。
+# 留太多既涨 token 又容易让模型被早已结束的话题带偏
+MAX_HISTORY_MESSAGES = 8
+# 往轮答案在上下文里的替身，只保留「这一问已经答过」这个事实
+ANSWERED_PLACEHOLDER = "（上一问已答复，内容不再重复；本轮结论一律以本轮检索结果为准）"
 
 SYSTEM_PROMPT = """你是园区客服助手。先用工具查库，再根据工具结果回答游客。
 选工具规则：
@@ -23,6 +28,15 @@ SYSTEM_PROMPT = """你是园区客服助手。先用工具查库，再根据工�
 - 知识库同时收录上海、香港、东京等多个迪士尼，各园区票价和规则完全不同，绝对不能互相套用。
 - 游客点名了园区就把园区名填进 search 的 park 参数；没点名时不填，默认按上海迪士尼处理。
 - 检索结果每条都标了「适用园区」，只能引用与游客所问园区一致或标为通用的资料。
+
+多轮对话规则：
+- 游客的追问常常省略主语，如上一句问了上海门票、这一句只说「那香港呢」，
+  要结合上文补全成完整问题再调用工具，不要把残句原样丢给检索。
+- 追问里出现新园区名时，把新园区填进 park 参数；没提园区就沿用上一轮在问的园区。
+- 往轮对话只用来判断游客这句在问什么。所有票价、政策、数字必须来自本轮工具返回的内容，
+  上文说过但本轮没检索到的一律不许再用，哪怕你记得那个数字。
+- 工具结果开头标了「本次检索园区」，回答的园区必须与它一致。
+  若本轮资料不足以回答，就说该园区资料不足，绝不能拿上一轮别的园区的内容顶上。
 
 回答规则：
 1. 只使用工具返回的信息，不要编造。
@@ -51,10 +65,13 @@ def _content_of(msg) -> str:
     return content or ""
 
 
-def _run_tool(name: str, arguments: dict) -> tuple[str, list[dict]]:
-    """执行一个 tool，返回给模型的字符串，以及本次命中的图片。"""
+def _run_tool(name: str, arguments: dict, park: str | None = None) -> tuple[str, list[dict]]:
+    """执行一个 tool，返回给模型的字符串，以及本次命中的图片。
+
+    park 是本轮已定好的园区，不再由 search 自行推断。
+    """
     if name == "search":
-        return search(arguments.get("query") or "", park=arguments.get("park") or None)
+        return search(arguments.get("query") or "", park=park)
     if name == "get_park_live":
         return get_park_live(arguments.get("attraction") or None), []
     raise ValueError(f"未知 tool: {name}")
@@ -77,18 +94,67 @@ def _call_model(messages: list) -> object:
     return resp
 
 
-def ask(question: str) -> dict:
-    """提问：Function Calling 选 tool → 执行检索 → 生成客服回答。"""
+def _history_messages(history: list[dict] | None) -> list[dict]:
+    """把往轮对话裁成模型可用的消息。
+
+    往轮的问题原样保留，往轮的答案一律换成占位。原因是实测发现的一个坑：
+    上一轮答了上海票价，这一轮问「有什么优惠吗」并已切到香港，
+    模型仍会把上一轮答案里的上海数字照抄进来，还倒过来编造上海的来源。
+    而模型理解一句追问只需要知道上一句问了什么，并不需要上一轮的完整答案，
+    把答案留在上下文里只剩下串答这一个作用。
+    """
+    if not history:
+        return []
+    kept = []
+    for turn in history[-MAX_HISTORY_MESSAGES:]:
+        role = turn.get("role")
+        content = (turn.get("content") or "").strip()
+        if not content:
+            continue
+        if role == "user":
+            kept.append({"role": "user", "content": content})
+        elif role == "assistant":
+            kept.append({"role": "assistant", "content": ANSWERED_PLACEHOLDER})
+    return kept
+
+
+def _effective_park(question: str, model_park: str, prev_park: str | None) -> str:
+    """定本轮检索用哪个园区。
+
+    模型点名的园区通常最准，但有个例外必须纠正：上文明明一直在聊香港，
+    游客追问「有什么优惠吗」时模型仍会凭空填上默认园区，整轮答案就串到上海去。
+    所以当模型填的正好是默认园区、而这句话里根本没出现园区词时，
+    上一轮的园区比模型的猜测更可信。
+    """
+    said = mentions_park(question)
+    if model_park:
+        if model_park == DEFAULT_PARK and not said and prev_park:
+            return prev_park
+        return model_park
+    if said:
+        return resolve_park(question)
+    return prev_park or DEFAULT_PARK
+
+
+def ask(question: str, history: list[dict] | None = None, park: str | None = None) -> dict:
+    """提问：Function Calling 选 tool → 执行检索 → 生成客服回答。
+
+    history 为往轮对话 [{"role": "user"/"assistant", "content": ...}]，不传即单轮问答。
+    park 为上一轮在问的园区，用作本轮检索的园区兜底。
+    返回值里的 park 是本轮实际生效的园区，调用方把它回传下一轮即可延续话题。
+    """
     if not question.strip():
         raise ValueError("question 不能为空")
 
     messages = [
         {"role": "system", "content": SYSTEM_PROMPT},
+        *_history_messages(history),
         {"role": "user", "content": question.strip()},
     ]
     tools_called = []
     images = []
     seen_paths = set()
+    park_used = ""
 
     resp = _call_model(messages)
     assistant = resp.output.choices[0].message
@@ -104,7 +170,11 @@ def ask(question: str) -> dict:
             raw_args = func.get("arguments") or "{}"
             arguments = json.loads(raw_args) if isinstance(raw_args, str) else raw_args
             tools_called.append(name)
-            tool_text, hits = _run_tool(name, arguments)
+            call_park = park
+            if name == "search":
+                call_park = _effective_park(question, arguments.get("park") or "", park)
+                park_used = call_park
+            tool_text, hits = _run_tool(name, arguments, park=call_park)
             for hit in hits:
                 path = hit["path"]
                 if path not in seen_paths:
@@ -124,14 +194,25 @@ def ask(question: str) -> dict:
         "answer": _content_of(assistant),
         "tools_called": tools_called,
         "images": images,
+        # 没检索的轮次（纯实时查询或直接拒答）也要把园区传下去，话题才不会断
+        "park": park_used or _effective_park(question, "", park),
     }
 
 
 if __name__ == "__main__":
-    result = ask("今天乐园开门吗，顺便介绍一下门票 ")
-    print("问题:", result["question"])
-    print("本次调用的 tool:", result["tools_called"])
-    print("-" * 40)
-    print(result["answer"])
-    for img in result["images"]:
-        print("图片:", img["name"], img["path"])
+    history = []
+    park = None
+    for question in ["上海迪士尼门票多少钱", "那香港呢", "有什么优惠吗"]:
+        result = ask(question, history=history, park=park)
+        park = result["park"]
+        history += [
+            {"role": "user", "content": question},
+            {"role": "assistant", "content": result["answer"]},
+        ]
+        print("=" * 60)
+        print("问题:", result["question"], "| 园区:", park or "不限")
+        print("本次调用的 tool:", result["tools_called"])
+        print("-" * 40)
+        print(result["answer"])
+        for img in result["images"]:
+            print("图片:", img["name"], img["path"])

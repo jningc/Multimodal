@@ -355,5 +355,80 @@
       "expect_refuse": true,
       "expect_tools": []
     }
+  ],
+  "多轮说明": "多轮用例必须端到端跑，因为园区延续和防串答的逻辑都在 agent_ask 里，检索层单独测不出来。expect_park 校验该轮实际生效的园区；forbid_in_answer 里的词出现在回答里即判失败，用来抓跨园区串数字；expect_tools 为 null 表示该轮不校验工具。",
+  "multiturn_cases": [
+    {
+      "id": "mt_switch_park",
+      "note": "切园区后要留在新园区。第三句不含园区词，模型仍会凭空填默认的上海，靠代码纠正回香港",
+      "turns": [
+        {
+          "question": "上海迪士尼门票多少钱",
+          "expect_park": "上海迪士尼",
+          "expect_tools": ["search"]
+        },
+        {
+          "question": "那香港呢",
+          "expect_park": "香港迪士尼",
+          "expect_tools": ["search"],
+          "forbid_in_answer": ["上海"]
+        },
+        {
+          "question": "有什么优惠吗",
+          "expect_park": "香港迪士尼",
+          "expect_tools": ["search"],
+          "forbid_in_answer": ["上海"]
+        }
+      ]
+    },
+    {
+      "id": "mt_switch_back",
+      "note": "再点名园区时要能切回去，不能被上一轮的园区粘住",
+      "turns": [
+        {
+          "question": "香港迪士尼门票多少钱",
+          "expect_park": "香港迪士尼",
+          "expect_tools": ["search"]
+        },
+        {
+          "question": "上海的呢",
+          "expect_park": "上海迪士尼",
+          "expect_tools": ["search"]
+        }
+      ]
+    },
+    {
+      "id": "mt_followup_live",
+      "note": "追问换成实时类问题时要改走 get_park_live，园区仍留在上海",
+      "turns": [
+        {
+          "question": "上海迪士尼门票多少钱",
+          "expect_park": "上海迪士尼",
+          "expect_tools": ["search"]
+        },
+        {
+          "question": "现在乐园开门了吗",
+          "expect_park": "上海迪士尼",
+          "expect_tools": ["get_park_live"]
+        }
+      ]
+    },
+    {
+      "id": "mt_followup_image",
+      "note": "追问要图时应出图，且沿用上一轮的邮轮主题",
+      "turns": [
+        {
+          "question": "迪士尼邮轮多少钱",
+          "expect_park": "迪士尼邮轮",
+          "expect_tools": ["search"]
+        },
+        {
+          "question": "有价目表原图吗",
+          "expect_park": "迪士尼邮轮",
+          "expect_image": true,
+          "expect_tools": ["search"]
+        }
+      ]
+    }
   ]
 }

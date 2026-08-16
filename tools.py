@@ -24,6 +24,10 @@ SCORE_THRESHOLD = 0.35
 # 问题里没点名园区时的默认园区。本项目实时排队查的是上海，知识库却含全球园区，
 # 不设默认就会拿香港票价回答上海问题
 DEFAULT_PARK = "上海迪士尼"
+# 问句专用的口语简称，「上海迪士尼」认成「上海」。
+# 建索引时标注园区必须用全名，否则文档里一句「从上海出发」就会把整块误标成上海园区；
+# 但游客只会说「香港的门票」「上海的呢」，问句短、指代明确，这里放宽到地名
+PARK_ALIASES = {name.replace("迪士尼", ""): name for name in PARK_KEYWORDS}
 
 
 def _is_image(doc) -> bool:
@@ -31,14 +35,31 @@ def _is_image(doc) -> bool:
     return bool(doc.metadata.get("image_path"))
 
 
+def _alias_parks(query: str) -> list[str]:
+    """按口语简称认出问句里提到的园区，返回规范园区名。"""
+    return sorted({full for alias, full in PARK_ALIASES.items() if alias in query})
+
+
+def mentions_park(query: str) -> bool:
+    """这句话本身有没有点名园区。
+
+    多轮对话里用来区分「游客真的说了园区」和「模型自己填了个默认园区」。
+    """
+    return detect_parks(query) != PARK_GENERIC or bool(_alias_parks(query))
+
+
 def resolve_park(query: str) -> str:
     """从问题里判断该查哪个园区。点名了就用点名的，没点名用默认园区。"""
     parks = detect_parks(query)
-    if parks == PARK_GENERIC:
-        return DEFAULT_PARK
-    # 一句话里同时问了多个园区时不做隔离，交给重排排序
-    names = parks.split(PARK_SEP)
-    return names[0] if len(names) == 1 else ""
+    if parks != PARK_GENERIC:
+        # 一句话里同时问了多个园区时不做隔离，交给重排排序
+        names = parks.split(PARK_SEP)
+        return names[0] if len(names) == 1 else ""
+    # 全名没匹配上，再按口语简称认一次，「香港的门票多少钱」才不会落到默认园区
+    aliases = _alias_parks(query)
+    if len(aliases) == 1:
+        return aliases[0]
+    return "" if aliases else DEFAULT_PARK
 
 
 def build_query(query: str, park: str) -> str:
@@ -98,11 +119,16 @@ def retrieve_hits(query: str, text_k: int = TEXT_K, image_k: int = IMAGE_K, park
 
 def search(query: str, text_k: int = TEXT_K, image_k: int = IMAGE_K, park: str | None = None):
     """图文统一检索：给模型的字符串 + 图片 hits（供 UI 出图）。"""
+    if park is None:
+        park = resolve_park(query)
     texts, images = retrieve_hits(query, text_k=text_k, image_k=image_k, park=park)
+    scope = park or "不限园区"
     if not texts and not images:
-        return "未检索到相关资料。", []
+        return f"未检索到{scope}的相关资料。", []
 
-    parts = []
+    # 开头点明本轮园区。多轮对话里模型能看到往轮答案，
+    # 没有这个锚点它会顺手把上一个园区的数字接着往下答
+    parts = [f"本次检索园区：{scope}。以下资料只适用于该园区，回答不得使用其他来源的数字。"]
     for i, hit in enumerate(texts, start=1):
         parts.append(
             f"[文本{i}] 来源：{hit['name']} | 适用园区：{hit['parks']}\n{hit['content']}"
@@ -138,7 +164,8 @@ TOOLS = [
                         "description": (
                             "游客问的是哪个园区，用于隔离各园区不同的票价和规则。"
                             f"可选：{'、'.join(PARK_KEYWORDS)}。"
-                            f"游客没点名园区时不要填，默认按{DEFAULT_PARK}处理。"
+                            "只在游客明确说了园区、或上文正在聊某个园区时才填；"
+                            "拿不准就留空交给系统判断，不要凭空填一个。"
                         ),
                         "enum": list(PARK_KEYWORDS),
                     },

@@ -8,6 +8,9 @@
 
 加 --verbose 打印每条的实际命中来源，用来排查失败项：
     python evaluate.py --verbose
+
+加 --multiturn 跑多轮追问用例，校验园区延续和跨园区串答：
+    python evaluate.py --multiturn
 """
 import argparse
 import json
@@ -23,6 +26,12 @@ def load_cases() -> list[dict]:
     """读基准集。"""
     data = json.loads(DATASET.read_text(encoding="utf-8"))
     return data["cases"]
+
+
+def load_multiturn_cases() -> list[dict]:
+    """读多轮基准集。"""
+    data = json.loads(DATASET.read_text(encoding="utf-8"))
+    return data.get("multiturn_cases") or []
 
 
 def _park_conflict(parks: str, expect_park: str) -> bool:
@@ -97,6 +106,52 @@ def eval_tools(case: dict) -> dict:
     }
 
 
+def eval_multiturn_case(case: dict) -> list[dict]:
+    """按顺序跑完一段多轮会话，逐轮校验园区延续、工具路由、出图和跨园区串答。
+
+    多轮只能端到端跑：园区延续和防串答都做在 agent_ask 里，单看检索层测不出来。
+    """
+    from agent_ask import ask
+
+    history = []
+    park = None
+    turn_results = []
+    for i, turn in enumerate(case["turns"], start=1):
+        question = turn["question"]
+        result = ask(question, history=history, park=park)
+        park = result["park"]
+        history += [
+            {"role": "user", "content": question},
+            {"role": "assistant", "content": result["answer"]},
+        ]
+
+        expect_park = turn.get("expect_park")
+        expect_tools = turn.get("expect_tools")
+        expect_image = turn.get("expect_image")
+        # 回答里冒出别的园区名，基本就是从往轮上下文里抄了数字
+        forbid = turn.get("forbid_in_answer") or []
+        leaked = [word for word in forbid if word in result["answer"]]
+
+        turn_results.append({
+            "id": f"{case['id']}#{i}",
+            "note": case.get("note", ""),
+            "question": question,
+            "answer": result["answer"],
+            "park_actual": park,
+            "park_ok": (park == expect_park) if expect_park else None,
+            "tools_actual": result["tools_called"],
+            "tools_ok": (
+                sorted(set(result["tools_called"])) == sorted(set(expect_tools))
+                if expect_tools is not None
+                else None
+            ),
+            "image_ok": (bool(result["images"]) == expect_image) if expect_image is not None else None,
+            "leak_ok": (not leaked) if forbid else None,
+            "leaked": leaked,
+        })
+    return turn_results
+
+
 def _rate(results: list[dict], key: str) -> tuple[int, int]:
     """统计某个指标的 通过数 / 适用数。"""
     applicable = [r for r in results if r.get(key) is not None]
@@ -111,10 +166,67 @@ def _mark(value) -> str:
     return " 通过 " if value else " 失败 "
 
 
+def _print_summary(results: list[dict], metrics: list[tuple[str, str]]) -> None:
+    """打印各指标通过率，并列出有失败项的用例。"""
+    print("\n汇总：")
+    for label, key in metrics:
+        passed, total = _rate(results, key)
+        if total:
+            print(f"  {label:<16} {passed}/{total}  ({100 * passed / total:.0f}%)")
+
+    failed = [r for r in results if any(r.get(k) is False for _, k in metrics)]
+    if failed:
+        print(f"\n有失败项的用例 {len(failed)} 条：")
+        for r in failed:
+            reasons = [label for label, key in metrics if r.get(key) is False]
+            print(f"  {r['id']:<22} {'、'.join(reasons)}")
+            if r.get("note"):
+                print(f"    备注: {r['note']}")
+
+
+def run_multiturn(verbose: bool) -> None:
+    """跑多轮追问用例并打印结果。"""
+    cases = load_multiturn_cases()
+    if not cases:
+        return
+
+    turns = sum(len(case["turns"]) for case in cases)
+    print(f"\n\n多轮基准集共 {len(cases)} 段会话、{turns} 轮\n")
+    print(f"{'用例':<22}{'园区':<6}{'路由':<6}{'出图':<6}{'串答':<6}{'问题'}")
+    print("-" * 76)
+
+    results = []
+    for case in cases:
+        for turn in eval_multiturn_case(case):
+            results.append(turn)
+            print(
+                f"{turn['id']:<22}"
+                f"{_mark(turn['park_ok']):<6}"
+                f"{_mark(turn['tools_ok']):<6}"
+                f"{_mark(turn['image_ok']):<6}"
+                f"{_mark(turn['leak_ok']):<6}"
+                f"{turn['question']}"
+            )
+            if verbose:
+                print(f"    生效园区: {turn['park_actual']} | 调用工具: {turn['tools_actual']}")
+                if turn["leaked"]:
+                    print(f"    回答里出现了不该出现的园区: {turn['leaked']}")
+                print(f"    回答: {turn['answer'][:120]}")
+
+    print("-" * 76)
+    _print_summary(results, [
+        ("园区延续正确率", "park_ok"),
+        ("工具路由正确率", "tools_ok"),
+        ("出图正确率", "image_ok"),
+        ("未串园区率", "leak_ok"),
+    ])
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="园区客服检索评测")
     parser.add_argument("--agent", action="store_true", help="额外校验工具路由，会调生成模型")
     parser.add_argument("--verbose", action="store_true", help="打印每条的实际命中来源")
+    parser.add_argument("--multiturn", action="store_true", help="额外跑多轮追问用例，会调生成模型")
     args = parser.parse_args()
 
     cases = load_cases()
@@ -148,7 +260,6 @@ def main() -> None:
                 print(f"    调用工具: {result['tools_actual']}")
 
     print("-" * 76)
-    print("\n汇总：")
     metrics = [
         ("园区判定正确率", "park_ok"),
         ("召回命中率", "recall_ok"),
@@ -158,23 +269,10 @@ def main() -> None:
     ]
     if args.agent:
         metrics.append(("工具路由正确率", "tools_ok"))
+    _print_summary(results, metrics)
 
-    for label, key in metrics:
-        passed, total = _rate(results, key)
-        if total:
-            print(f"  {label:<16} {passed}/{total}  ({100 * passed / total:.0f}%)")
-
-    failed = [
-        r for r in results
-        if any(r.get(k) is False for _, k in metrics)
-    ]
-    if failed:
-        print(f"\n有失败项的用例 {len(failed)} 条：")
-        for r in failed:
-            reasons = [label for label, key in metrics if r.get(key) is False]
-            print(f"  {r['id']:<22} {'、'.join(reasons)}")
-            if r["note"]:
-                print(f"    备注: {r['note']}")
+    if args.multiturn:
+        run_multiturn(args.verbose)
 
 
 if __name__ == "__main__":

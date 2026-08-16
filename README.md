@@ -51,13 +51,13 @@ python embedding.py       # 切块 + 通义多模态 embedding + 写入 FAISS
 
 ## 提问
 
-命令行（默认问万圣节海报，可改 `agent_ask.py` 底部问题）：
+命令行（默认跑一段三轮追问，可改 `agent_ask.py` 底部问题）：
 
 ```bash
 python agent_ask.py
 ```
 
-Web 界面（回答 + 出图 + 本次 tool 名称）：
+Web 界面（多轮聊天 + 出图 + 本次 tool 名称）：
 
 ```bash
 streamlit run app.py
@@ -70,6 +70,14 @@ python chunker.py     # 查看切块
 python retriever.py   # 查看检索
 python tools.py       # 试 search / get_park_live
 python park_live.py   # 试上海迪士尼实时排队
+```
+
+评测：
+
+```bash
+python evaluate.py             # 只评检索层，不调生成模型，约 20 秒
+python evaluate.py --agent     # 加评工具路由
+python evaluate.py --multiturn # 加跑多轮追问用例
 ```
 
 ## 用例
