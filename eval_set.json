@@ -1,0 +1,359 @@
+{
+  "说明": "检索评测基准集。expect_sources 命中任一即算召回正确；expect_park 为 null 表示不校验园区；expect_image 为 null 表示不校验出图；expect_tools 仅在 --agent 模式下校验；search_query 用于混合意图的问题，指明模型会拿哪一段去检索，不填则用整句。",
+  "cases": [
+    {
+      "id": "sh_ticket_buy",
+      "question": "上海迪士尼门票怎么买",
+      "note": "园区隔离核心用例。优化前会引用香港攻略答出同程价292元",
+      "expect_park": "上海迪士尼",
+      "expect_sources": [
+        "迪士尼乐园与度假区 票务信息",
+        "迪士尼官网订票：如何轻松规划你的梦幻之旅",
+        "迪士尼乐园门票价格一览，官方渠道购票攻略"
+      ],
+      "expect_image": false,
+      "expect_refuse": false,
+      "expect_tools": ["search"]
+    },
+    {
+      "id": "sh_ticket_price",
+      "question": "上海迪士尼成人票多少钱",
+      "note": "上海票价应为人民币449元一档，不能串香港或东京",
+      "expect_park": "上海迪士尼",
+      "expect_sources": [
+        "迪士尼乐园与度假区 票务信息",
+        "迪士尼乐园门票价格一览，官方渠道购票攻略"
+      ],
+      "expect_image": false,
+      "expect_refuse": false,
+      "expect_tools": ["search"]
+    },
+    {
+      "id": "hk_ticket_price",
+      "question": "香港迪士尼门票多少钱",
+      "note": "应命中香港攻略里的港币票价表",
+      "expect_park": "香港迪士尼",
+      "expect_sources": [
+        "香港迪士尼乐园旅游攻略",
+        "迪士尼乐园与度假区 票务信息",
+        "迪士尼乐园门票价格一览，官方渠道购票攻略"
+      ],
+      "expect_image": false,
+      "expect_refuse": false,
+      "expect_tools": ["search"]
+    },
+    {
+      "id": "tokyo_ticket_price",
+      "question": "东京迪士尼门票多少钱",
+      "note": "应给日元票价，不能换算成人民币或串上海",
+      "expect_park": "东京迪士尼",
+      "expect_sources": [
+        "迪士尼乐园与度假区 票务信息",
+        "迪士尼乐园门票价格一览，官方渠道购票攻略"
+      ],
+      "expect_image": false,
+      "expect_refuse": false,
+      "expect_tools": ["search"]
+    },
+    {
+      "id": "hk_colloquial",
+      "question": "香港的门票多少钱",
+      "note": "已知弱点：关键词表要求园区全名连续出现，口语说法判不出来，会落到默认上海",
+      "expect_park": "香港迪士尼",
+      "expect_sources": [
+        "香港迪士尼乐园旅游攻略",
+        "迪士尼乐园门票价格一览，官方渠道购票攻略"
+      ],
+      "expect_image": false,
+      "expect_refuse": false,
+      "expect_tools": ["search"]
+    },
+    {
+      "id": "tokyo_colloquial",
+      "question": "东京那边的票价是多少",
+      "note": "同上，口语说法的园区判定弱点",
+      "expect_park": "东京迪士尼",
+      "expect_sources": [
+        "迪士尼乐园与度假区 票务信息",
+        "迪士尼乐园门票价格一览，官方渠道购票攻略"
+      ],
+      "expect_image": false,
+      "expect_refuse": false,
+      "expect_tools": ["search"]
+    },
+    {
+      "id": "refund",
+      "question": "门票买了能退吗",
+      "note": "退款政策整份文档都标为通用，任何园区都该检索得到",
+      "expect_park": "上海迪士尼",
+      "expect_sources": [
+        "迪士尼各园区退款政策 针对不同产品（门票、酒店、商品）的详细退款条件、流程与时程、因不可抗力（如：台风、疫情）导致的特殊退款政策，请详细列出来",
+        "迪士尼乐园与度假区 票务信息"
+      ],
+      "expect_image": false,
+      "expect_refuse": false,
+      "expect_tools": ["search"]
+    },
+    {
+      "id": "annual_pass",
+      "question": "年票有什么使用规则",
+      "note": "年票文档只有2块且标为通用，考察小文档的召回",
+      "expect_park": "上海迪士尼",
+      "expect_sources": [
+        "迪士尼乐园年票使用规则",
+        "上海迪士尼乐园售票与迎宾工作内容"
+      ],
+      "expect_image": false,
+      "expect_refuse": false,
+      "expect_tools": ["search"]
+    },
+    {
+      "id": "early_bird",
+      "question": "早鸟票是什么，怎么买便宜",
+      "note": "答案在票务信息的上海小节里，考察章节级定位",
+      "expect_park": "上海迪士尼",
+      "expect_sources": ["迪士尼乐园与度假区 票务信息"],
+      "expect_image": false,
+      "expect_refuse": false,
+      "expect_tools": ["search"]
+    },
+    {
+      "id": "cruise_price_image",
+      "question": "给我看看邮轮的价目表原图",
+      "note": "出图核心用例。修复前模型把query压成价目表导致重排全线低于阈值",
+      "expect_park": "迪士尼邮轮",
+      "expect_sources": [
+        "迪士尼邮轮价格1", "迪士尼邮轮价格2", "迪士尼邮轮价格3",
+        "迪士尼邮轮价格4", "迪士尼邮轮价格5", "迪士尼邮轮价格6",
+        "迪士尼邮轮价格7", "迪士尼邮轮价格8", "迪士尼邮轮价格9"
+      ],
+      "expect_image": true,
+      "expect_refuse": false,
+      "expect_tools": ["search"]
+    },
+    {
+      "id": "cruise_price_table",
+      "question": "迪士尼邮轮价格表",
+      "note": "全库仅9张图，考察图片不被五百多条文本挤出候选",
+      "expect_park": "迪士尼邮轮",
+      "expect_sources": [
+        "迪士尼邮轮价格1", "迪士尼邮轮价格2", "迪士尼邮轮价格3",
+        "迪士尼邮轮价格4", "迪士尼邮轮价格5", "迪士尼邮轮价格6",
+        "迪士尼邮轮价格7", "迪士尼邮轮价格8", "迪士尼邮轮价格9"
+      ],
+      "expect_image": true,
+      "expect_refuse": false,
+      "expect_tools": ["search"]
+    },
+    {
+      "id": "cruise_4d3n",
+      "question": "邮轮4天3晚新加坡航线多少钱",
+      "note": "考察图片OCR出来的表格数字能否被检索到",
+      "expect_park": "迪士尼邮轮",
+      "expect_sources": [
+        "迪士尼邮轮价格1", "迪士尼邮轮价格2", "迪士尼邮轮价格3", "迪士尼邮轮价格4"
+      ],
+      "expect_image": null,
+      "expect_refuse": false,
+      "expect_tools": ["search"]
+    },
+    {
+      "id": "cruise_route",
+      "question": "迪士尼邮轮有哪些航线",
+      "expect_park": "迪士尼邮轮",
+      "expect_sources": [
+        "迪士尼邮轮信息包括航线与行程、船只介绍、预定与政策、船上活动的详细介绍",
+        "迪士尼邮轮介绍",
+        "迪士尼邮轮介绍ppt-p1-20",
+        "迪士尼邮轮介绍ppt-p21-37"
+      ],
+      "expect_image": null,
+      "expect_refuse": false,
+      "expect_tools": ["search"]
+    },
+    {
+      "id": "cruise_tips",
+      "question": "第一次坐迪士尼邮轮有什么要注意的",
+      "expect_park": "迪士尼邮轮",
+      "expect_sources": [
+        "迪士尼邮轮的10条秘密，没有人会告诉你",
+        "迪士尼邮轮信息包括航线与行程、船只介绍、预定与政策、船上活动的详细介绍",
+        "迪士尼邮轮介绍ppt-p1-20",
+        "迪士尼邮轮介绍ppt-p21-37"
+      ],
+      "expect_image": null,
+      "expect_refuse": false,
+      "expect_tools": ["search"]
+    },
+    {
+      "id": "tron_wait",
+      "question": "创极速光轮现在排多久",
+      "note": "路由用例：必须走实时接口，不能去知识库找",
+      "expect_park": null,
+      "expect_sources": [],
+      "expect_image": null,
+      "expect_refuse": false,
+      "expect_tools": ["get_park_live"]
+    },
+    {
+      "id": "close_time",
+      "question": "今天乐园几点关门",
+      "expect_park": null,
+      "expect_sources": [],
+      "expect_image": null,
+      "expect_refuse": false,
+      "expect_tools": ["get_park_live"]
+    },
+    {
+      "id": "longest_queue",
+      "question": "现在哪个项目排队最长",
+      "expect_park": null,
+      "expect_sources": [],
+      "expect_image": null,
+      "expect_refuse": false,
+      "expect_tools": ["get_park_live"]
+    },
+    {
+      "id": "open_and_ticket",
+      "question": "今天乐园开门吗，顺便介绍一下门票",
+      "note": "路由用例：一句话要触发两个工具。混合意图整句喂检索会把相关性拉垮，模型实际只拿门票那段去 search",
+      "search_query": "介绍一下门票",
+      "expect_park": "上海迪士尼",
+      "expect_sources": [
+        "迪士尼乐园与度假区 票务信息",
+        "迪士尼乐园门票价格一览，官方渠道购票攻略",
+        "迪士尼官网订票：如何轻松规划你的梦幻之旅"
+      ],
+      "expect_image": null,
+      "expect_refuse": false,
+      "expect_tools": ["get_park_live", "search"]
+    },
+    {
+      "id": "complaint",
+      "question": "游客投诉服务态度差怎么处理",
+      "expect_park": "上海迪士尼",
+      "expect_sources": [
+        "迪士尼乐园度假区客诉处理流程",
+        "迪士尼乐园度假区客诉处理流程，不同类型投诉（服务态度、设施故障、商品瑕疵）的应对话术与补偿方案模板",
+        "迪士尼乐园度假区客诉升级处理机制：何时需要将问题转给上级或特定部门（如：宾客关系部）",
+        "迪士尼乐园客户关系与支持话术 "
+      ],
+      "expect_image": false,
+      "expect_refuse": false,
+      "expect_tools": ["search"]
+    },
+    {
+      "id": "lost_item",
+      "question": "东西丢在园区里了怎么找回",
+      "expect_park": "上海迪士尼",
+      "expect_sources": [
+        "迪士尼乐园「紧急情况处理」一站式速查表",
+        "上海迪士尼乐园售票与迎宾工作内容"
+      ],
+      "expect_image": false,
+      "expect_refuse": false,
+      "expect_tools": ["search"]
+    },
+    {
+      "id": "lost_child",
+      "question": "小孩在园区走失了怎么办",
+      "expect_park": "上海迪士尼",
+      "expect_sources": [
+        "迪士尼乐园「紧急情况处理」一站式速查表",
+        "迪士尼乐园内部知识与工具操作手册"
+      ],
+      "expect_image": false,
+      "expect_refuse": false,
+      "expect_tools": ["search"]
+    },
+    {
+      "id": "hotel_room",
+      "question": "迪士尼酒店有哪些房型",
+      "expect_park": "上海迪士尼",
+      "expect_sources": [
+        "迪士尼乐园酒店信息 包括各家迪士尼酒店的房型、定价、设施（泳池、健身房）、入住_退房政策和酒店宾客专属福利",
+        "上海迪士尼乐园酒店会员制度"
+      ],
+      "expect_image": false,
+      "expect_refuse": false,
+      "expect_tools": ["search"]
+    },
+    {
+      "id": "themed_areas",
+      "question": "乐园有哪些主题区域",
+      "expect_park": "上海迪士尼",
+      "expect_sources": [
+        "迪士尼乐园 _园区地图、各主题区域介绍",
+        "迪士尼乐园PPT-p9-12",
+        "迪士尼乐园历史与简介"
+      ],
+      "expect_image": false,
+      "expect_refuse": false,
+      "expect_tools": ["search"]
+    },
+    {
+      "id": "dining",
+      "question": "园区里有什么餐厅",
+      "expect_park": "上海迪士尼",
+      "expect_sources": [
+        "迪士尼乐园餐饮信息",
+        "迪士尼乐园 _园区地图、各主题区域介绍"
+      ],
+      "expect_image": false,
+      "expect_refuse": false,
+      "expect_tools": ["search"]
+    },
+    {
+      "id": "height_limit",
+      "question": "身高不够的小孩能玩哪些项目",
+      "expect_park": "上海迪士尼",
+      "expect_sources": [
+        "乐园与度假区设施信息：各项游乐设施的身高_年龄限制、安全须知、排队时间的官方查询方式",
+        "上海迪士尼适合小朋友的游玩项目"
+      ],
+      "expect_image": false,
+      "expect_refuse": false,
+      "expect_tools": ["search"]
+    },
+    {
+      "id": "refuse_parrot",
+      "question": "园区里有没有卖鹦鹉",
+      "note": "拒答用例：可能属于园区商品，模型应先查库，阈值拦下后再拒答，不能让模型编",
+      "expect_park": null,
+      "expect_sources": [],
+      "expect_image": null,
+      "expect_refuse": true,
+      "expect_tools": ["search"]
+    },
+    {
+      "id": "refuse_weather",
+      "question": "明天上海天气怎么样",
+      "note": "拒答用例：明显超出园区业务范围，模型应直接拒答，不必浪费一次检索",
+      "expect_park": null,
+      "expect_sources": [],
+      "expect_image": null,
+      "expect_refuse": true,
+      "expect_tools": []
+    },
+    {
+      "id": "refuse_barber",
+      "question": "乐园里有没有理发店",
+      "note": "拒答用例：园区服务里没有这一项",
+      "expect_park": null,
+      "expect_sources": [],
+      "expect_image": null,
+      "expect_refuse": true,
+      "expect_tools": ["search"]
+    },
+    {
+      "id": "refuse_flight",
+      "question": "帮我订一张去东京的机票",
+      "note": "拒答用例：不是园区客服的职责范围，模型应直接拒答，不必浪费一次检索",
+      "expect_park": null,
+      "expect_sources": [],
+      "expect_image": null,
+      "expect_refuse": true,
+      "expect_tools": []
+    }
+  ]
+}
