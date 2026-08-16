@@ -13,9 +13,9 @@ from agent_ask import ask
 
 EXAMPLE_QUESTIONS = [
     "上海迪士尼门票怎么买",
-    "65岁老人票有什么规定",
     "给我看看万圣节的海报",
-    "有没有聚在一起说奇妙的宣传图",
+    "创极速光轮现在排多久",
+    "今天乐园开门吗，顺便介绍一下门票",
 ]
 
 
@@ -51,7 +51,7 @@ def _render_result(result: dict) -> None:
 def main():
     st.set_page_config(page_title="园区多模态客服", layout="wide")
     st.title("园区多模态客服")
-    st.caption("图文检索客服：Function Calling 选择返文 / 返图。不是实时多模态。")
+    st.caption("图文检索 + 实时园区状态。Function Calling 选择 search / get_park_live。不是实时多模态。排队数据 Powered by ThemeParks.wiki。")
 
     if not _index_ready():
         st.error("向量索引不存在，请先在终端执行：`python embedding.py`")

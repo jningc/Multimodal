@@ -1,6 +1,6 @@
 """
-用 MinerU Agent API（签名上传）解析 raw_data 下的文档，输出到本地 markdown。
-图片只收集并复制到 output，不做 OCR，向量化交给 embedding。
+用 MinerU Agent API（签名上传）解析 raw_data 下的文档与图片，输出到本地 markdown。
+独立图片：复制到 output，并走 MinerU OCR 抽出表格/文字；原图路径留给 embedding。
 其他模块可直接：from parse_docx import loader
 """
 
@@ -23,8 +23,8 @@ ROOT = Path(__file__).resolve().parent
 RAW_DIR = ROOT / "raw_data"
 # markdown 输出目录
 OUT_DIR = ROOT / "output"
-# 文档后缀
-DOC_SUFFIXES = {".docx", ".pdf", ".ppt", ".pptx"}
+# 文档后缀。旧版 .ppt 轻量 API 不支持，需先转成 PDF 再解析
+DOC_SUFFIXES = {".docx", ".pdf", ".pptx"}
 # 图片后缀
 IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".jp2", ".webp", ".gif", ".bmp"}
 SUPPORTED_SUFFIXES = DOC_SUFFIXES | IMAGE_SUFFIXES
@@ -104,7 +104,7 @@ def _output_paths(src: Path, output_dir: Path) -> tuple[Path, Path, Path | None]
         rel_parent = Path()
 
     if suffix in IMAGE_SUFFIXES:
-        # 图片：只落盘到 output/.../原文件名，不再生成 md
+        # 图片：原图和 OCR 后的 md 都落在同一目录
         img_dir = output_dir / rel_parent if str(rel_parent) not in ("", ".") else output_dir / stem
         return img_dir, img_dir / f"{stem}.md", img_dir / src.name
 
@@ -132,8 +132,28 @@ def parse_docx(input_path: str | Path, output_dir: str | Path) -> Path:
     return md_path
 
 
+def parse_image(input_path: str | Path, output_dir: str | Path) -> Path:
+    """图片走 MinerU OCR（表格截图需要），把识别出的 markdown 写到本地。"""
+    input_path = Path(input_path)
+    output_dir = Path(output_dir)
+    if input_path.suffix.lower() not in IMAGE_SUFFIXES:
+        raise ValueError(f"parse_image 只处理图片，收到: {input_path}")
+
+    img_dir, md_path, _image_out = _output_paths(input_path, output_dir)
+    img_dir.mkdir(parents=True, exist_ok=True)
+
+    print(f"正在解析图片: {input_path.name}")
+    content = parse_by_file(str(input_path), is_ocr=True)
+    if content is None:
+        raise RuntimeError(f"解析失败: {input_path}")
+
+    md_path.write_text(content, encoding="utf-8")
+    print(f"已写入: {md_path}")
+    return md_path
+
+
 def register_image(input_path: str | Path, output_dir: str | Path) -> Path:
-    """复制图片到 output，返回落盘路径（不做 MinerU 解析）。"""
+    """复制图片到 output，返回落盘路径。"""
     input_path = Path(input_path)
     output_dir = Path(output_dir)
     if input_path.suffix.lower() not in IMAGE_SUFFIXES:
@@ -172,7 +192,7 @@ def loader(
     对外入口：返回结构化结果，供 chunker / embeding 使用。
 
     文档：parse=True 走 MinerU 写 markdown；parse=False 只读已有 markdown
-    图片：只复制/收集路径，content 为空，交给 embedding 直接向量化
+    图片：复制原图 + MinerU OCR 写 markdown；parse=False 读已有 markdown 和图片路径
     """
     output_dir = Path(output_dir) if output_dir is not None else OUT_DIR
     files = collect_input_files(file_path)
@@ -182,18 +202,21 @@ def loader(
         suffix = src.suffix.lower()
         _dir, md_path, image_out = _output_paths(src, output_dir)
 
-        # 图片：不解析，只登记/复制路径
+        # 图片：复制原图，并用 MinerU OCR 抽出表格/文字
         if suffix in IMAGE_SUFFIXES:
             if parse:
                 image_out = register_image(src, output_dir)
+                md_path = parse_image(src, output_dir)
             elif image_out is None or not image_out.exists():
                 raise FileNotFoundError(f"找不到已复制图片: {image_out}")
+            if not md_path.exists():
+                raise FileNotFoundError(f"找不到图片解析 markdown: {md_path}")
             docs.append(
                 {
                     "name": src.stem,
                     "source": str(src),
-                    "md_path": None,
-                    "content": "",
+                    "md_path": str(md_path),
+                    "content": md_path.read_text(encoding="utf-8"),
                     "image_path": str(image_out),
                 }
             )
@@ -221,7 +244,7 @@ def main() -> None:
     print(f"共加载 {len(docs)} 份")
     for doc in docs:
         if doc["image_path"]:
-            print(f"  [图片] {doc['name']} -> {doc['image_path']}")
+            print(f"  [图片] {doc['name']} -> {doc['image_path']} | md={doc['md_path']}")
         else:
             print(f"  [文档] {doc['name']} -> {doc['md_path']}")
 
@@ -232,10 +255,10 @@ if __name__ == "__main__":
 '''
 from parse_docx import loader
 
-docs = loader()                 # 文档 MinerU 解析；图片只复制路径
+docs = loader()                 # 文档 MinerU 解析；图片复制 + OCR
 docs = loader(parse=False)      # 只读已有结果，给 embedding 反复跑
-docs = loader("raw_data/images")  # 只收集/复制图片
+docs = loader("raw_data/images")  # 只处理图片
 
-text = docs[0]["content"]       # 文档有正文；图片为空字符串
+text = docs[0]["content"]       # 文档/图片 OCR 后都有正文
 img = docs[0]["image_path"]     # 文档是 None，图片是本地路径
 '''

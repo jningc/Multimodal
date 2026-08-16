@@ -10,7 +10,7 @@ from dotenv import load_dotenv
 from langchain_community.vectorstores import FAISS
 from langchain_core.embeddings import Embeddings
 
-from chunker import chunks
+from chunker import load_chunks
 
 load_dotenv(Path(__file__).resolve().parent / ".env")
 # 百炼默认入口（sk- Key 用这个地址）
@@ -18,19 +18,28 @@ dashscope.base_http_api_url = "https://dashscope.aliyuncs.com/api/v1"
 
 MODEL = "tongyi-embedding-vision-plus-2026-03-06"
 INDEX_DIR = Path(__file__).resolve().parent / "output" / "faiss_index"
+# 通义多模态 embedding 单次 contents 上限
+BATCH_SIZE = 20
 
-# 组装 API 入参（与 chunks 顺序一一对应）
-# 文本：只传 text
-# 图片：text(文件名) + image 融合，否则纯图向量和文本 query 对不齐，检索排不到图
-input_data = []
-for c in chunks:
-    if c.metadata.get("image_path"):
-        input_data.append({
-            "text": c.metadata.get("name") or "",
-            "image": c.metadata["image_path"],
-        })
-    else:
-        input_data.append({"text": c.page_content})
+def to_input_data(chunks):
+    """组装 API 入参（与 chunks 顺序一一对应）。
+
+    文本：只传 text
+    图片：text(文件名) + image 融合，否则纯图向量和文本 query 对不齐，检索排不到图
+    这里只用短图片名，试过把 OCR 摘要一起喂进去，融合向量反而被表格文本带偏，
+    图片在全库的相似度排名从两百名内掉到四百名外。摘要留给重排用。
+    做成函数而不是模块级变量，import 本模块时才不会触发一次全量解析切块。
+    """
+    input_data = []
+    for c in chunks:
+        if c.metadata.get("image_path"):
+            input_data.append({
+                "text": c.metadata.get("name") or "",
+                "image": c.metadata["image_path"],
+            })
+        else:
+            input_data.append({"text": c.page_content})
+    return input_data
 
 
 def embeding(data):
@@ -68,6 +77,17 @@ def vectors_of(resp):
     return vectors
 
 
+def embed_all(data):
+    """按 BATCH_SIZE 分批调用，拼回与 data 同序的向量列表。"""
+    vectors = []
+    total = len(data)
+    for start in range(0, total, BATCH_SIZE):
+        batch = data[start:start + BATCH_SIZE]
+        print(f"向量化 {start + 1}-{start + len(batch)}/{total}")
+        vectors.extend(vectors_of(embeding(batch)))
+    return vectors
+
+
 class TongyiVisionEmbeddings(Embeddings):
     """
     LangChain Embeddings 适配器。
@@ -87,10 +107,15 @@ class TongyiVisionEmbeddings(Embeddings):
         return self.embed_documents([text])[0]
 
 
-def build_index(chunks, input_data):
-    """用通义向量 + chunks 建 FAISS，并保存到本地。"""
-    # 1. 批量向量化 → 原始响应 → 按 index 排序 → 只取 embedding 字段
-    vectors = vectors_of(embeding(input_data))
+def build_index(chunks=None, input_data=None):
+    """用通义向量 + chunks 建 FAISS，并保存到本地。不传参时自行加载切块结果。"""
+    if chunks is None:
+        chunks = load_chunks()
+    if input_data is None:
+        input_data = to_input_data(chunks)
+
+    # 1. 分批向量化（单次最多 20 条），再按原顺序拼回
+    vectors = embed_all(input_data)
 
     # 2. docstore 文本：正文优先，图片用路径占位
     texts = [c.page_content or c.metadata["image_path"] for c in chunks]
@@ -119,4 +144,4 @@ def build_index(chunks, input_data):
 
 
 if __name__ == "__main__":
-    build_index(chunks, input_data)
+    build_index()
