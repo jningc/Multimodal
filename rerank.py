@@ -18,10 +18,9 @@ MAX_DOCUMENTS = 100
 
 
 def doc_text(doc) -> str:
-    """取出用于重排打分的文本。图片块正文是路径，改用图片名和 OCR 摘要才有语义。"""
+    """取出用于重排打分的文本。图片块用 page_content 里的 OCR 摘要。"""
     if doc.metadata.get("image_path"):
-        name = doc.metadata.get("name") or "未命名图片"
-        return f"图片：{doc.metadata.get('summary') or name}"
+        return f"图片：{doc.page_content}"
     return doc.page_content
 
 

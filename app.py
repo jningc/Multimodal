@@ -114,6 +114,7 @@ def ask_api(body: AskRequest):
         "answer": result["answer"],
         "tools_called": result["tools_called"],
         "images": [_image_payload(img) for img in result["images"]],
+        "sources": result.get("sources") or [],
         "park": result["park"],
     }
 

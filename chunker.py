@@ -231,23 +231,25 @@ def chunker(docs: list[dict]) -> list[Document]:
         if doc.get("content"):
             chunks.extend(split_document(doc))
 
-    # 图片 content 为空，但 image_path 有值，原样放进 chunks 给 embedding
-    image_docs = [
-        Document(
-            page_content="",
-            metadata={
-                "name": doc["name"],
-                "source": doc["source"],
-                "md_path": doc["md_path"],
-                "heading": "",
-                "parks": detect_parks(f"{doc['name']} {doc.get('content') or ''}"),
-                "summary": image_summary(doc),
-                "image_path": doc["image_path"],
-            },
+    # 图片整张入库：正文用 OCR 摘要（给 docstore / 重排），原图路径留给多模态 embedding
+    image_docs = []
+    for doc in docs:
+        if not doc.get("image_path"):
+            continue
+        summary = image_summary(doc)
+        image_docs.append(
+            Document(
+                page_content=summary,
+                metadata={
+                    "name": doc["name"],
+                    "source": doc["source"],
+                    "md_path": doc["md_path"],
+                    "heading": "",
+                    "parks": detect_parks(f"{doc['name']} {doc.get('content') or ''}"),
+                    "image_path": doc["image_path"],
+                },
+            )
         )
-        for doc in docs
-        if doc.get("image_path")
-    ]
     chunks.extend(image_docs)
     return chunks
 

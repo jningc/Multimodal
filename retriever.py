@@ -20,6 +20,15 @@ def load_db():
     return _db
 
 
+def reload_db():
+    """丢掉进程内缓存，下次 load_db 会重新读磁盘上的索引。
+
+    只影响当前这个 Python 进程。另一个终端里正在跑的 app.py 仍要重启。
+    """
+    global _db
+    _db = None
+
+
 def park_filter(park: str):
     """生成按园区筛选的过滤器：只保留该园区的块和通用块。
 

@@ -257,6 +257,10 @@
         }
         if (msg.park) meta.push("园区：" + msg.park);
         bits.push('<div class="meta">' + escapeHtml(meta.join(" | ")) + "</div>");
+        const sources = (msg.sources || []).map((s) => s.name || s.source).filter(Boolean);
+        if (sources.length) {
+          bits.push('<div class="meta">来源：' + escapeHtml(sources.join(" · ")) + "</div>");
+        }
         bits.push(renderMarkdown(msg.content || ""));
         const images = msg.images || [];
         if (images.length) {
@@ -324,6 +328,7 @@
           content: data.answer || "",
           tools: data.tools_called || [],
           images: data.images || [],
+          sources: data.sources || [],
           park: data.park || "",
         };
         history.push({ role: "assistant", content: assistant.content });
@@ -335,6 +340,7 @@
           content: String(err.message || err),
           tools: [],
           images: [],
+          sources: [],
           park: "",
         });
       } finally {

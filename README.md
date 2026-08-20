@@ -42,7 +42,7 @@ raw_data（docx / pptx / pdf + 图片）
 
 ## 建库
 
-首次或更换文档/图片后：
+首次或更换文档/图片后（全量重建）：
 
 ```bash
 python parse_docx.py      # 文档解析为 markdown，图片复制到 output
@@ -51,7 +51,16 @@ python embedding.py       # 切块 + 通义多模态 embedding + 写入 FAISS
 
 已有 `output/` 时，`parse_docx.py` 可跳过，直接 `python embedding.py`（`chunker` 会 `loader(parse=False)` 读已有 markdown）。
 
-只补一两张新图时，可以只解析那几个文件，再全量或增量写入索引；海报 OCR 弱时，把图上的主文案写进对应 `output/*/….md`，重排才压得过阈值。
+只补几份新文件、旧文档内容没变时，不必全库重算向量：
+
+```bash
+python embedding.py --add raw_data/万圣节.jpeg
+python embedding.py --add raw_data/某文件夹
+```
+
+`--add` 只处理你指定的文件或目录：没有 markdown 就解析这一份，已经解析过就跳过 MinerU，再把新块追加进已有索引。旧文件改过内容、删过文件、改了切块规则或 embedding 模型时，不要用 `--add`，走上面的全量。若 `app.py` 已在跑，增量写完后重启网页进程才能搜到新内容。
+
+海报 OCR 弱时，把图上的主文案写进对应 `output/*/….md`，重排才压得过阈值。
 
 ## 提问
 

@@ -82,15 +82,19 @@ def _public_answer(raw: str) -> str:
     return text
 
 
-def _run_tool(name: str, arguments: dict, park: str | None = None) -> tuple[str, list[dict]]:
-    """执行一个 tool，返回给模型的字符串，以及本次命中的图片。
+def _run_tool(name: str, arguments: dict, park: str | None = None) -> tuple[str, list[dict], list[dict]]:
+    """执行一个 tool，返回给模型的字符串、命中图片、命中上的 source。
 
     park 是本轮已定好的园区，不再由 search 自行推断。
     """
     if name == "search":
         return search(arguments.get("query") or "", park=park)
     if name == "get_park_live":
-        return get_park_live(arguments.get("attraction") or None), []
+        return (
+            get_park_live(arguments.get("attraction") or None),
+            [],
+            [{"type": "live", "name": "ThemeParks.wiki", "source": "ThemeParks.wiki"}],
+        )
     raise ValueError(f"未知 tool: {name}")
 
 #tools=TOOLS 的意思是：
@@ -159,6 +163,7 @@ def ask(question: str, history: list[dict] | None = None, park: str | None = Non
     history 为往轮对话 [{"role": "user"/"assistant", "content": ...}]，不传即单轮问答。
     park 为上一轮在问的园区，用作本轮检索的园区兜底。
     返回值里的 park 是本轮实际生效的园区，调用方把它回传下一轮即可延续话题。
+    sources 沿用命中已有的 source 字段（原文件路径；实时接口为 ThemeParks.wiki），未调工具则为空。
     """
     if not question.strip():
         raise ValueError("question 不能为空")
@@ -170,7 +175,9 @@ def ask(question: str, history: list[dict] | None = None, park: str | None = Non
     ]
     tools_called = []
     images = []
+    sources = []
     seen_paths = set()
+    seen_sources = set()
     park_used = ""
 
     resp = _call_model(messages) #获得大模型回答
@@ -191,12 +198,18 @@ def ask(question: str, history: list[dict] | None = None, park: str | None = Non
             if name == "search":
                 call_park = _effective_park(question, arguments.get("park") or "", park)
                 park_used = call_park
-            tool_text, hits = _run_tool(name, arguments, park=call_park)
+            tool_text, hits, hit_sources = _run_tool(name, arguments, park=call_park)
             for hit in hits:
                 path = hit["path"]
                 if path not in seen_paths:
                     seen_paths.add(path)
                     images.append(hit)
+            for src in hit_sources:
+                key = src.get("source") or src.get("name")
+                if not key or key in seen_sources:
+                    continue
+                seen_sources.add(key)
+                sources.append(src)
             messages.append({
                 "role": "tool",
                 "content": tool_text,
@@ -206,11 +219,15 @@ def ask(question: str, history: list[dict] | None = None, park: str | None = Non
         assistant = resp.output.choices[0].message
         messages.append(assistant)
 
+    # 没调任何 tool 时模型可能靠训练记忆直接答，代码层一律拒答，不靠 prompt
+    raw_answer = _content_of(assistant)
+    answer = REFUSE_ANSWER if not tools_called else _public_answer(raw_answer)
     return {
         "question": question.strip(),
-        "answer": _public_answer(_content_of(assistant)),
+        "answer": answer,
         "tools_called": tools_called,
         "images": images,
+        "sources": sources,
         # 没检索的轮次（纯实时查询或直接拒答）也要把园区传下去，话题才不会断
         "park": park_used or _effective_park(question, "", park),
     }

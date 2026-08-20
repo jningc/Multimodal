@@ -117,14 +117,24 @@ def retrieve_hits(query: str, text_k: int = TEXT_K, image_k: int = IMAGE_K, park
     return texts, images
 
 
+def _source_of(hit: dict) -> dict:
+    """从命中里抽出已有的 type / name / source，不再另造一份引用结构。"""
+    return {
+        "type": hit["type"],
+        "name": hit["name"],
+        "source": hit.get("source") or "",
+    }
+
+
 def search(query: str, text_k: int = TEXT_K, image_k: int = IMAGE_K, park: str | None = None):
-    """图文统一检索：给模型的字符串 + 图片 hits（供 UI 出图）。"""
+    """图文统一检索：给模型的字符串 + 图片 hits + 命中上的 source。"""
     if park is None:
         park = resolve_park(query)
     texts, images = retrieve_hits(query, text_k=text_k, image_k=image_k, park=park)
+    sources = [_source_of(hit) for hit in texts + images]
     scope = park or "不限园区"
     if not texts and not images:
-        return f"未检索到{scope}的相关资料。", []
+        return f"未检索到{scope}的相关资料。", [], []
 
     # 开头点明本轮园区。多轮对话里模型能看到往轮答案，
     # 没有这个锚点它会顺手把上一个园区的数字接着往下答
@@ -135,7 +145,7 @@ def search(query: str, text_k: int = TEXT_K, image_k: int = IMAGE_K, park: str |
         )
     for i, hit in enumerate(images, start=1):
         parts.append(f"[图片{i}] 名称：{hit['name']}\n路径：{hit['path']}")
-    return "\n\n".join(parts), images
+    return "\n\n".join(parts), images, sources
 
 
 # DashScope Function Calling 的 tools 定义
@@ -200,8 +210,9 @@ if __name__ == "__main__":
     for question in ["上海迪士尼门票怎么买", "香港迪士尼门票多少钱", "迪士尼邮轮价格表"]:
         print("=" * 100)
         print(f"=== search: {question} | 园区: {resolve_park(question) or '不限'} ===")
-        text, images = search(question)
+        text, images, sources = search(question)
         print(text)
         print("图片 hits:", [img["name"] for img in images])
+        print("来源:", [(s["name"], s["source"]) for s in sources])
     print("\n=== get_park_live ===")
     print(get_park_live("创极速光轮"))
