@@ -195,7 +195,7 @@ def loader(
     图片：复制原图 + MinerU OCR 写 markdown；parse=False 读已有 markdown 和图片路径
     """
     output_dir = Path(output_dir) if output_dir is not None else OUT_DIR
-    files = collect_input_files(file_path)
+    files = collect_input_files(file_path) #传loader的file_path(可能是none/不是none),为参数一致,这里不能()
     docs: list[dict[str, Any]] = []
 
     for src in files:
@@ -258,6 +258,7 @@ from parse_docx import loader
 docs = loader()                 # 文档 MinerU 解析；图片复制 + OCR
 docs = loader(parse=False)      # 只读已有结果，给 embedding 反复跑
 docs = loader("raw_data/images")  # 只处理图片
+docs = loader("raw_data/某文件.docx")  # 只处理单个文件
 
 text = docs[0]["content"]       # 文档/图片 OCR 后都有正文
 img = docs[0]["image_path"]     # 文档是 None，图片是本地路径

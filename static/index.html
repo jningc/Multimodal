@@ -1,0 +1,384 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>园区多模态客服</title>
+  <style>
+    :root {
+      --bg: #f4f6f8;
+      --panel: #ffffff;
+      --text: #1c2430;
+      --muted: #667085;
+      --line: #e4e7ec;
+      --accent: #2563eb;
+      --user: #dbeafe;
+      --assistant: #ffffff;
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      height: 100%;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", sans-serif;
+      color: var(--text);
+      background: var(--bg);
+    }
+    .layout {
+      display: grid;
+      grid-template-columns: 280px 1fr;
+      height: 100%;
+    }
+    .sidebar {
+      background: var(--panel);
+      border-right: 1px solid var(--line);
+      padding: 20px 16px;
+      overflow-y: auto;
+    }
+    .sidebar h2 {
+      margin: 0 0 8px;
+      font-size: 16px;
+    }
+    .hint {
+      color: var(--muted);
+      font-size: 13px;
+      line-height: 1.5;
+      margin: 0 0 16px;
+    }
+    .example {
+      display: block;
+      width: 100%;
+      text-align: left;
+      margin-bottom: 8px;
+      padding: 10px 12px;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: #fff;
+      cursor: pointer;
+      font-size: 14px;
+    }
+    .example:hover { border-color: var(--accent); color: var(--accent); }
+    .example:disabled, .send:disabled, .clear:disabled, textarea:disabled {
+      opacity: 0.55;
+      cursor: not-allowed;
+    }
+    .clear {
+      width: 100%;
+      margin-top: 16px;
+      padding: 10px 12px;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: #fff;
+      cursor: pointer;
+      font-size: 14px;
+    }
+    .main {
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+    }
+    header {
+      padding: 20px 24px 12px;
+      border-bottom: 1px solid var(--line);
+      background: var(--panel);
+    }
+    header h1 {
+      margin: 0 0 6px;
+      font-size: 22px;
+    }
+    .messages {
+      flex: 1;
+      overflow-y: auto;
+      padding: 20px 24px;
+    }
+    .msg {
+      max-width: 720px;
+      margin: 0 0 16px;
+      padding: 12px 14px;
+      border-radius: 10px;
+      border: 1px solid var(--line);
+      line-height: 1.6;
+      font-size: 15px;
+    }
+    .msg.user { background: var(--user); }
+    .msg.assistant { background: var(--assistant); }
+    .meta {
+      color: var(--muted);
+      font-size: 12px;
+      margin-bottom: 8px;
+    }
+    .msg ul { margin: 8px 0; padding-left: 20px; }
+    .msg p { margin: 0 0 8px; }
+    .msg p:last-child { margin-bottom: 0; }
+    .images {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 12px;
+      margin-top: 12px;
+    }
+    .images figure { margin: 0; }
+    .images img {
+      width: 100%;
+      border-radius: 8px;
+      border: 1px solid var(--line);
+      display: block;
+    }
+    .images figcaption {
+      color: var(--muted);
+      font-size: 12px;
+      margin-top: 6px;
+    }
+    .images figcaption a {
+      color: var(--accent);
+      word-break: break-all;
+    }
+    .banner {
+      margin: 0 24px 0;
+      padding: 12px 14px;
+      border-radius: 8px;
+      background: #fef3c7;
+      color: #92400e;
+      font-size: 14px;
+    }
+    .composer {
+      display: flex;
+      gap: 8px;
+      padding: 16px 24px 20px;
+      border-top: 1px solid var(--line);
+      background: var(--panel);
+    }
+    textarea {
+      flex: 1;
+      min-height: 48px;
+      max-height: 120px;
+      resize: vertical;
+      padding: 12px;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      font: inherit;
+    }
+    .send {
+      padding: 0 18px;
+      border: 0;
+      border-radius: 8px;
+      background: var(--accent);
+      color: #fff;
+      cursor: pointer;
+      font-size: 14px;
+    }
+    @media (max-width: 800px) {
+      .layout { grid-template-columns: 1fr; }
+      .sidebar { border-right: 0; border-bottom: 1px solid var(--line); }
+      .images { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <div class="layout">
+    <aside class="sidebar">
+      <h2>示例问题</h2>
+      <p class="hint">
+        按从上到下点一遍即可：门票（纯文）→「那香港呢」（追问切园区）
+        → 万圣节海报（出图）→ 创极速排队（实时）→ 开门+门票（双 tool）。
+        点「那香港呢」前请先问门票，否则没有上文可补全。
+      </p>
+      <div id="examples"></div>
+      <button class="clear" id="clearBtn" type="button">清空对话</button>
+    </aside>
+    <section class="main">
+      <header>
+        <h1>园区多模态客服</h1>
+        <p class="hint">图文检索 + 实时园区状态。Function Calling 选择 search / get_park_live。不是实时多模态。排队数据 Powered by ThemeParks.wiki。</p>
+      </header>
+      <div id="banner" class="banner" hidden></div>
+      <div class="messages" id="messages"></div>
+      <form class="composer" id="form">
+        <textarea id="input" placeholder="请输入问题" rows="2"></textarea>
+        <button class="send" id="sendBtn" type="submit">发送</button>
+      </form>
+    </section>
+  </div>
+  <script>
+    const messagesEl = document.getElementById("messages");
+    const examplesEl = document.getElementById("examples");
+    const bannerEl = document.getElementById("banner");
+    const formEl = document.getElementById("form");
+    const inputEl = document.getElementById("input");
+    const sendBtn = document.getElementById("sendBtn");
+    const clearBtn = document.getElementById("clearBtn");
+
+    let history = [];
+    let park = null;
+    let busy = false;
+
+    function escapeHtml(text) {
+      return String(text)
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;");
+    }
+
+    function renderMarkdown(text) {
+      const lines = escapeHtml(text).split("\n");
+      const html = [];
+      let inList = false;
+      for (const line of lines) {
+        const item = line.match(/^- (.*)$/);
+        if (item) {
+          if (!inList) {
+            html.push("<ul>");
+            inList = true;
+          }
+          html.push("<li>" + item[1].replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>") + "</li>");
+          continue;
+        }
+        if (inList) {
+          html.push("</ul>");
+          inList = false;
+        }
+        if (line.trim() === "") {
+          continue;
+        }
+        html.push("<p>" + line.replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>") + "</p>");
+      }
+      if (inList) html.push("</ul>");
+      return html.join("");
+    }
+
+    function renderMessage(msg) {
+      const wrap = document.createElement("div");
+      wrap.className = "msg " + msg.role;
+      const bits = [];
+      if (msg.role === "assistant") {
+        const meta = [];
+        if (msg.tools && msg.tools.length) {
+          meta.push("调用 tool：" + msg.tools.join(" → "));
+        } else {
+          meta.push("未调用 tool");
+        }
+        if (msg.park) meta.push("园区：" + msg.park);
+        bits.push('<div class="meta">' + escapeHtml(meta.join(" | ")) + "</div>");
+        bits.push(renderMarkdown(msg.content || ""));
+        const images = msg.images || [];
+        if (images.length) {
+          bits.push('<div class="images">');
+          for (const img of images) {
+            const href = escapeHtml(img.url || "");
+            const name = escapeHtml(img.name || "");
+            bits.push(
+              "<figure>" +
+              "<a href=\"" + href + "\" target=\"_blank\" rel=\"noopener\">" +
+              "<img src=\"" + href + "\" alt=\"" + name + "\"></a>" +
+              "<figcaption>" + name +
+              "<br><a href=\"" + href + "\" target=\"_blank\" rel=\"noopener\">" + href + "</a>" +
+              "</figcaption></figure>"
+            );
+          }
+          bits.push("</div>");
+        }
+      } else {
+        bits.push("<p>" + escapeHtml(msg.content || "") + "</p>");
+      }
+      wrap.innerHTML = bits.join("");
+      messagesEl.appendChild(wrap);
+      messagesEl.scrollTop = messagesEl.scrollHeight;
+    }
+
+    function setBusy(next) {
+      busy = next;
+      inputEl.disabled = next;
+      sendBtn.disabled = next;
+      clearBtn.disabled = next;
+      for (const btn of examplesEl.querySelectorAll("button")) {
+        btn.disabled = next;
+      }
+    }
+
+    function showBanner(text) {
+      bannerEl.hidden = !text;
+      bannerEl.textContent = text || "";
+    }
+
+    async function sendQuestion(question) {
+      const text = (question || "").trim();
+      if (!text || busy) return;
+      setBusy(true);
+      renderMessage({ role: "user", content: text });
+      const payloadHistory = history.map((item) => ({
+        role: item.role,
+        content: item.content,
+      }));
+      history.push({ role: "user", content: text });
+      try {
+        const resp = await fetch("/ask", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ question: text, history: payloadHistory, park }),
+        });
+        const data = await resp.json();
+        if (!resp.ok) {
+          throw new Error(data.detail || "请求失败");
+        }
+        park = data.park || park;
+        const assistant = {
+          role: "assistant",
+          content: data.answer || "",
+          tools: data.tools_called || [],
+          images: data.images || [],
+          park: data.park || "",
+        };
+        history.push({ role: "assistant", content: assistant.content });
+        renderMessage(assistant);
+      } catch (err) {
+        history.pop();
+        renderMessage({
+          role: "assistant",
+          content: String(err.message || err),
+          tools: [],
+          images: [],
+          park: "",
+        });
+      } finally {
+        setBusy(false);
+        inputEl.value = "";
+        inputEl.focus();
+      }
+    }
+
+    formEl.addEventListener("submit", (event) => {
+      event.preventDefault();
+      sendQuestion(inputEl.value);
+    });
+
+    inputEl.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" && !event.shiftKey) {
+        event.preventDefault();
+        sendQuestion(inputEl.value);
+      }
+    });
+
+    clearBtn.addEventListener("click", () => {
+      history = [];
+      park = null;
+      messagesEl.innerHTML = "";
+    });
+
+    fetch("/api/status")
+      .then((resp) => resp.json())
+      .then((data) => {
+        for (const q of data.examples || []) {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "example";
+          btn.textContent = q;
+          btn.addEventListener("click", () => sendQuestion(q));
+          examplesEl.appendChild(btn);
+        }
+        if (!data.index_ready) {
+          showBanner("向量索引不存在，请先在终端执行：python embedding.py");
+          setBusy(true);
+          clearBtn.disabled = false;
+        }
+      });
+  </script>
+</body>
+</html>

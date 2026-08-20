@@ -1,23 +1,40 @@
 """
-园区多模态客服 UI：多轮聊天 + 出图 + 展示本次调用的 tool
+园区多模态客服网页：FastAPI 提供 /ask，浏览器打开静态页对话。
 
 用法:
-  streamlit run app.py
+  python app.py
 """
 from pathlib import Path
+from urllib.parse import quote, unquote
 
-import streamlit as st
+from fastapi import FastAPI, HTTPException, Query
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
 
 from embedding import INDEX_DIR
 from agent_ask import ask
 
+ROOT = Path(__file__).resolve().parent
+STATIC_DIR = ROOT / "static"
+OUTPUT_DIR = (ROOT / "output").resolve()
+
+# 侧边栏一键演示。顺序就是十分钟走一遍的顺序：
+# 纯文检索 → 跨园区追问 → 万圣节海报出图 → 实时排队 → 双 tool
 EXAMPLE_QUESTIONS = [
     "上海迪士尼门票怎么买",
+    "那香港呢",
     "给我看看万圣节的海报",
     "创极速光轮现在排多久",
     "今天乐园开门吗，顺便介绍一下门票",
-    "那香港呢",
 ]
+
+
+class AskRequest(BaseModel):
+    """浏览器发来的一轮提问。history / park 由前端自己记住并回传。"""
+    question: str
+    history: list[dict] = Field(default_factory=list)
+    park: str | None = None
 
 
 def _index_ready() -> bool:
@@ -25,105 +42,83 @@ def _index_ready() -> bool:
     return (INDEX_DIR / "index.faiss").exists()
 
 
-def _render_images(images: list[dict]) -> None:
-    """在聊天气泡里展示本轮命中的图片。"""
-    if not images:
-        return
-    cols = st.columns(min(len(images), 2))
-    for i, img in enumerate(images):
-        path = Path(img["path"])
-        with cols[i % len(cols)]:
-            st.caption(img["name"])
-            if path.exists():
-                st.image(str(path), use_container_width=True)
-            else:
-                st.write(f"找不到文件：{path}")
+def _safe_image_path(raw: str) -> Path:
+    """只允许读取 output/ 下的图片，避免任意文件被网页拉走。"""
+    raw_path = Path(unquote(raw))
+    if not raw_path.is_absolute():
+        raw_path = ROOT / raw_path
+    path = raw_path.resolve()
+    path.relative_to(OUTPUT_DIR)
+    if not path.is_file():
+        raise FileNotFoundError(str(path))
+    return path
 
 
-def _render_message(msg: dict) -> None:
-    """渲染一条聊天消息，助手消息附带 tool 轨迹、园区和图片。"""
-    with st.chat_message(msg["role"]):
-        meta = []
-        if msg.get("tools"):
-            meta.append("调用 tool：" + " → ".join(msg["tools"]))
-        elif msg["role"] == "assistant":
-            meta.append("未调用 tool")
-        if msg.get("park"):
-            meta.append(f"园区：{msg['park']}")
-        if meta:
-            st.caption(" | ".join(meta))
-        st.markdown(msg["content"])
-        _render_images(msg.get("images") or [])
+def _image_payload(hit: dict) -> dict:
+    """把本地路径转成网页可请求的地址。"""
+    path = hit.get("path") or ""
+    return {
+        "name": hit.get("name") or "",
+        "url": f"/api/image?path={quote(path, safe='')}",
+    }
 
 
-def _history_for_model() -> list[dict]:
-    """把界面上的聊天记录转成 ask() 需要的历史格式。"""
-    return [
-        {"role": msg["role"], "content": msg["content"]}
-        for msg in st.session_state.messages
-    ]
+app = FastAPI(title="园区多模态客服")
+app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
 
-def _init_state() -> None:
-    """初始化会话状态。park 记住上一轮在问哪个园区，供追问延续话题。"""
-    if "messages" not in st.session_state:
-        st.session_state.messages = []
-    if "park" not in st.session_state:
-        st.session_state.park = None
+@app.get("/")
+def index():
+    """打开聊天页。"""
+    return FileResponse(STATIC_DIR / "index.html")
 
 
-def main():
-    st.set_page_config(page_title="园区多模态客服", layout="wide")
-    st.title("园区多模态客服")
-    st.caption("图文检索 + 实时园区状态。Function Calling 选择 search / get_park_live。不是实时多模态。排队数据 Powered by ThemeParks.wiki。")
+@app.get("/api/status")
+def status():
+    """给页面判断索引在不在、示例问题有哪些。"""
+    return {
+        "index_ready": _index_ready(),
+        "examples": EXAMPLE_QUESTIONS,
+    }
 
+
+@app.get("/api/image")
+def image(path: str = Query(..., min_length=1)):
+    """按检索命中的本地路径出图。"""
+    try:
+        file_path = _safe_image_path(path)
+    except ValueError:
+        raise HTTPException(status_code=403, detail="不允许访问该路径") from None
+    except FileNotFoundError:
+        raise HTTPException(status_code=404, detail="找不到图片") from None
+    return FileResponse(file_path)
+
+
+@app.post("/ask")
+def ask_api(body: AskRequest):
+    """提问入口：直接调用 agent_ask.ask。"""
+    question = (body.question or "").strip()
+    if not question:
+        raise HTTPException(status_code=400, detail="question 不能为空")
     if not _index_ready():
-        st.error("向量索引不存在，请先在终端执行：`python embedding.py`")
-        st.stop()
+        raise HTTPException(status_code=503, detail="向量索引不存在，请先在终端执行：python embedding.py")
 
-    _init_state()
-
-    with st.sidebar:
-        st.header("示例问题")
-        st.caption("「那香港呢」用来试追问，先问一个上海的问题再点它。")
-        for i, q in enumerate(EXAMPLE_QUESTIONS):
-            if st.button(q, use_container_width=True, key=f"example_{i}"):
-                st.session_state.pending = q
-        st.divider()
-        if st.button("清空对话", use_container_width=True):
-            st.session_state.messages = []
-            st.session_state.park = None
-            st.session_state.pop("pending", None)
-            st.rerun()
-
-    for msg in st.session_state.messages:
-        _render_message(msg)
-
-    question = st.chat_input("请输入问题") or st.session_state.pop("pending", None)
-    if not question or not question.strip():
-        return
-
-    question = question.strip()
-    user_msg = {"role": "user", "content": question}
-    # 取历史要赶在把本轮问题加进去之前，否则当前这句会重复出现在上下文里
-    history = _history_for_model()
-    st.session_state.messages.append(user_msg)
-    _render_message(user_msg)
-
-    with st.spinner("正在选择 tool 并生成回答…"):
-        result = ask(question, history=history, park=st.session_state.park)
-
-    st.session_state.park = result["park"]
-    assistant_msg = {
-        "role": "assistant",
-        "content": result["answer"],
-        "tools": result["tools_called"],
-        "images": result["images"],
+    # 只把 user/assistant 的正文传给模型，和原先网页的 history 格式一致
+    history = [
+        {"role": msg.get("role"), "content": msg.get("content") or ""}
+        for msg in body.history
+        if msg.get("role") in ("user", "assistant") and (msg.get("content") or "").strip()
+    ]
+    result = ask(question, history=history, park=body.park)
+    return {
+        "answer": result["answer"],
+        "tools_called": result["tools_called"],
+        "images": [_image_payload(img) for img in result["images"]],
         "park": result["park"],
     }
-    st.session_state.messages.append(assistant_msg)
-    _render_message(assistant_msg)
 
 
 if __name__ == "__main__":
-    main()
+    import uvicorn
+
+    uvicorn.run("app:app", host="127.0.0.1", port=8000, reload=True)

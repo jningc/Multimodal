@@ -14,10 +14,13 @@ load_dotenv(Path(__file__).resolve().parent / ".env")
 
 MODEL = "qwen-plus"
 # 带进上下文的历史消息条数（user + assistant 各算一条）。
+#    {"role": "user", "content": question},一条
 # 留太多既涨 token 又容易让模型被早已结束的话题带偏
 MAX_HISTORY_MESSAGES = 8
 # 往轮答案在上下文里的替身，只保留「这一问已经答过」这个事实
 ANSWERED_PLACEHOLDER = "（上一问已答复，内容不再重复；本轮结论一律以本轮检索结果为准）"
+# 没调工具或模型把占位抄成回答时，给游客看的拒答话术
+REFUSE_ANSWER = "根据现有资料无法回答"
 
 SYSTEM_PROMPT = """你是园区客服助手。先用工具查库，再根据工具结果回答游客。
 选工具规则：
@@ -35,6 +38,8 @@ SYSTEM_PROMPT = """你是园区客服助手。先用工具查库，再根据工�
 - 追问里出现新园区名时，把新园区填进 park 参数；没提园区就沿用上一轮在问的园区。
 - 往轮对话只用来判断游客这句在问什么。所有票价、政策、数字必须来自本轮工具返回的内容，
   上文说过但本轮没检索到的一律不许再用，哪怕你记得那个数字。
+- 历史里 assistant 那句「上一问已答复…」只是内部标记，绝对不能原样或改写后对游客说出来。
+  本轮必须先调用工具；没查到或不必查时，只允许说「根据现有资料无法回答」。
 - 工具结果开头标了「本次检索园区」，回答的园区必须与它一致。
   若本轮资料不足以回答，就说该园区资料不足，绝不能拿上一轮别的园区的内容顶上。
 
@@ -63,6 +68,18 @@ def _content_of(msg) -> str:
             return first.get("text") or ""
         return str(first)
     return content or ""
+
+
+def _public_answer(raw: str) -> str:
+    """把给游客看的正文从模型输出里清干净。
+
+    占位只应出现在发给模型的历史里。模型未调工具时容易把它原样输出，
+    网页又会把 data.answer 直接画进气泡，所以这里拦住。
+    """
+    text = (raw or "").strip()
+    if not text or ANSWERED_PLACEHOLDER in text:   #(not text)  或  (ANSWERED_PLACEHOLDER in text)
+        return REFUSE_ANSWER
+    return text
 
 
 def _run_tool(name: str, arguments: dict, park: str | None = None) -> tuple[str, list[dict]]:
@@ -106,7 +123,7 @@ def _history_messages(history: list[dict] | None) -> list[dict]:
     if not history:
         return []
     kept = []
-    for turn in history[-MAX_HISTORY_MESSAGES:]:
+    for turn in history[-MAX_HISTORY_MESSAGES:]:#留最后 8 个元素
         role = turn.get("role")
         content = (turn.get("content") or "").strip()
         if not content:
@@ -156,7 +173,7 @@ def ask(question: str, history: list[dict] | None = None, park: str | None = Non
     seen_paths = set()
     park_used = ""
 
-    resp = _call_model(messages)
+    resp = _call_model(messages) #获得大模型回答
     assistant = resp.output.choices[0].message
     messages.append(assistant)
 
@@ -191,7 +208,7 @@ def ask(question: str, history: list[dict] | None = None, park: str | None = Non
 
     return {
         "question": question.strip(),
-        "answer": _content_of(assistant),
+        "answer": _public_answer(_content_of(assistant)),
         "tools_called": tools_called,
         "images": images,
         # 没检索的轮次（纯实时查询或直接拒答）也要把园区传下去，话题才不会断
