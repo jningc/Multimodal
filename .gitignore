@@ -11,6 +11,7 @@ __pycache__/
 
 # 本机
 .DS_Store
+.mcp.json
 
 # FAISS 索引（python embedding.py 重建）
 
@@ -21,4 +22,4 @@ techer/
 raw_data/
 raw_data_simple/
 output/
-/挑战与解决方案.md
+
